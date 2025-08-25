@@ -1,0 +1,44 @@
+﻿@using Financy.Models
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.h6">Transaktion bearbeiten</MudText>
+
+        <MudTextField T="string" Label="Beschreibung" @bind-Value="EditableTransaction.Description" />
+        <MudNumericField T="decimal" Label="Betrag" @bind-Value="Amount" HideSpinButtons="true" Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Euro" />
+        <MudSelect T="Category" Label="Kategorie" @bind-Value="SelectedCategory">
+            @foreach (var cat in Categories)
+            {
+                <MudSelectItem Value="@cat">@cat.Name</MudSelectItem>
+            }
+        </MudSelect>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Save" Color="Color.Primary">Speichern</MudButton>
+        <MudButton OnClick="Cancel" Color="Color.Secondary">Abbrechen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public Transaction EditableTransaction { get; set; } = default!;
+    [Parameter] public List<Category> Categories { get; set; } = new();
+
+    private decimal Amount;
+    private Category? SelectedCategory;
+
+    protected override void OnInitialized()
+    {
+        Amount = EditableTransaction.Amount;
+        SelectedCategory = Categories.FirstOrDefault(c => c.Id == EditableTransaction.CategoryId);
+    }
+
+    private void Save()
+    {
+        EditableTransaction.Amount = Amount;
+        EditableTransaction.CategoryId = SelectedCategory?.Id ?? EditableTransaction.CategoryId;
+        MudDialog.Close(DialogResult.Ok(EditableTransaction));
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+}

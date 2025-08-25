@@ -1,0 +1,293 @@
+﻿@page "/home"
+@using System.Data.Entity
+@using Financy.Models
+
+<PageTitle>Home</PageTitle>
+
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <MudStack Row="true">
+        <!--Neue Transaktion hinzufügen-->
+        <MudStack Spacing="2" AlignItems="AlignItems.Center" Style="width: 50%">
+            <MudText Typo="Typo.h5" GutterBottom="true">Neue Transaktion hinzufügen</MudText>
+            <!--Ausgabe/Einnahme Switch-->
+            <MudStack Row="true" AlignItems="AlignItems.Center">
+                <MudText Typo="Typo.body1">Ausgabe</MudText>
+                <MudSwitch @bind-Value="IsIncome" Color="Color.Primary" Label="Einnahme" />
+            </MudStack>
+            <!--Eingabefelder-->
+            <MudTextField @bind-Value="NewTransactionDesc" Label="Beschreibung" Variant="Variant.Outlined" Style="width: 200px" />
+            <MudNumericField @bind-Value="NewTransactionAmount" Label="Betrag" Variant="Variant.Outlined" HideSpinButtons="true" Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Euro" Style="width: 200px" />
+            <MudSelect T="Category" Label="Kategorie" @bind-Value="SelectedCategory" Variant="Variant.Outlined" Style="width: 200px">
+                @foreach (var category in Categories)
+                {
+                    <MudSelectItem Value="category">@category.Name</MudSelectItem>
+                }
+            </MudSelect>
+            <MudButton Color="Color.Primary" Style="width: 200px" OnClick="AddTransaction">Hinzufügen</MudButton>
+        </MudStack>
+        <!--Finanzübersicht-->
+        <MudStack AlignItems="AlignItems.Center" Style="width: 50%">
+            <MudText Typo="Typo.h5" GutterBottom="true">Finanzübersicht</MudText>
+            <MudText Typo="Typo.subtitle2">Aktuelles Guthaben: <b>@CurrentBalance.ToString("0.00") €</b></MudText>
+            <!--Diagramm-->
+            @if(chartData == null)
+            {
+                <MudProgressCircular Indeterminate="true" Color="Color.Primary" Size="Size.Large" Class="mt-4" />
+            }
+            else {
+                <MudChart ChartType="ChartType.Pie" ChartOptions="@options" InputData="@chartData" InputLabels="@chartLabels" Width="300px" Height="300px" />
+            }
+        </MudStack>
+    </MudStack>
+</MudPaper>
+
+<MudText Typo="Typo.h4" GutterBottom="true">Deine Transaktionen</MudText>
+<!--Datentabelle-->
+<MudTable Items="AllTransactions" SortLabel="Sortieren nach" Hover="true" Sortable="true" Class="mt-4" Filter="new Func<Transaction, bool>(FilterFunc)">
+    <ToolBarContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Style="width: 100%;">
+            <MudTextField T="string" @bind-Value="SearchString" Label="Transaktion suchen..." Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Class="mr-4" />
+            <MudSelect T="string" @bind-Value="CategoryFilter" Label="Kategorie filtern" Dense="true" Class="w-64" @bind-Value:after="UpdateChart">
+                <MudSelectItem Value="@("All")">Alle</MudSelectItem>
+                @foreach (var category in Categories)
+                {
+                    <MudSelectItem Value="@category.Name">@category.Name</MudSelectItem>
+                }
+            </MudSelect>
+        </MudStack>
+    </ToolBarContent>
+    <HeaderContent>
+        <!--Header mit Sortierfunktion-->
+        <MudTh><MudTableSortLabel SortBy="new Func<Transaction, object>(t => t.Description)">Beschreibung</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel SortBy="new Func<Transaction, object>(t => t.CategoryId)">Kategorie</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel SortBy="new Func<Transaction, object>(t => t.Amount)">Betrag</MudTableSortLabel> </MudTh>
+        <MudTh><MudTableSortLabel InitialDirection="SortDirection.Descending" SortBy="new Func<Transaction, object>(t => t.Date)">Datum</MudTableSortLabel></MudTh>
+        <MudTh>Aktionen</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd>@context.Description</MudTd>
+        <MudTd><MudChip T="string" Variant="Variant.Text" Style="@GetCategoryColor(context.Category)">@context.Category?.Name</MudChip></MudTd>
+        @if(context.IsIncome) 
+        {
+            <MudTd Style="color: #3dcb6c">@context.Amount €</MudTd>
+        }
+        else
+        {
+            <MudTd Style="color: #ff3f5f">@context.Amount €</MudTd>
+        }
+        <MudTd>@context.Date.ToString("dd.MM.yyyy")</MudTd>
+        <MudTd>
+            <MudIconButton Icon="@Icons.Material.Filled.Edit" Color="Color.Warning" OnClick="@(() => OpenEditDialog(context))" />
+            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" OnClick="@(() => DeleteTransaction(context))" />
+        </MudTd>
+    </RowTemplate>
+</MudTable>
+
+@code {
+
+    private List<Transaction> AllTransactions = new();
+    private List<Category> Categories = new();
+    private string SearchString = "";
+    private string CategoryFilter = "All";
+    private string NewTransactionDesc = "";
+    private int NewTransactionAmount = 0;
+    private Category? SelectedCategory;
+    private int CurrentUserId;
+    private bool IsIncome = false;
+    private decimal TotalIncome => AllTransactions.Where(t => t.IsIncome).Sum(t => t.Amount);
+    private decimal TotalExpenses => AllTransactions.Where(t => !t.IsIncome).Sum(t => Math.Abs(t.Amount));
+    private decimal CurrentBalance => TotalIncome - TotalExpenses;
+
+    private string[] chartLabels;
+    private double[] chartData;
+    private ChartOptions options = new();
+
+
+    private bool FilterFunc(Transaction transaction)
+    {
+        // Wenn der Eintrag nicht in der aktuellen Kategorie ist, überspringen.
+        if (CategoryFilter != "All" && transaction.Category?.Name != CategoryFilter)
+        {
+            return false;
+        }
+
+        // Wenn nach nichts gesucht wird, Eintrag anzeigen.
+        if (string.IsNullOrWhiteSpace(SearchString))
+        {
+            return true;
+        }
+
+        var search = SearchString.Trim().ToLowerInvariant();
+
+        // Überprüfen, ob der Suchbegriff in einem der Felder vorkommt.
+        return transaction.Description.ToLowerInvariant().Contains(search) ||
+               (transaction.Category?.Name?.ToLowerInvariant().Contains(search) == true) ||
+               transaction.Amount.ToString("0.00").Contains(search) ||
+               transaction.Date.ToString("dd.MM.yyyy").Contains(search);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // Benutzer-ID vom JavaScript abrufen
+            var userIdStr = await JS.InvokeAsync<string>("getUserId");
+            if (!int.TryParse(userIdStr, out CurrentUserId))
+            {
+                Snackbar.Add("Nicht eingeloggt. Bitte erneut anmelden.", Severity.Error);
+                return;
+            }
+            LoadData();
+            StateHasChanged();
+        }
+    }
+
+    private async Task OpenEditDialog(Transaction transaction)
+    {
+        //Parameter für den Dialog vorbereiten
+        var parameters = new DialogParameters
+        {
+        { "EditableTransaction", new Transaction
+            {
+                Id = transaction.Id,
+                Description = transaction.Description,
+                Amount = transaction.Amount,
+                CategoryId = transaction.CategoryId,
+                UserId = transaction.UserId
+            }
+        },
+        { "Categories", Categories }
+    };
+        
+        var options = new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = DialogService.Show<EditTransactionDialog>("Transaktion bearbeiten", parameters, options);
+        var result = await dialog.Result;
+        // Falls die Transaktion bearbeitet wurde, aktualisieren wir die Daten
+        if (!result.Canceled && result.Data is Transaction updated)
+        {
+            using var db = new FinancyContext();
+            var existing = db.Thingies.FirstOrDefault(t => t.Id == updated.Id && t.UserId == CurrentUserId);
+            if (existing is not null)
+            {
+                existing.Description = updated.Description;
+                existing.Amount = updated.Amount;
+                existing.CategoryId = updated.CategoryId;
+                db.SaveChanges();
+                LoadData();
+                Snackbar.Add("Transaktion aktualisiert!", Severity.Success);
+            }
+        }
+    }
+
+
+    private void LoadData()
+    {
+        using var db = new FinancyContext();
+        // Alle Transaktionen und Kategorien des aktuellen Benutzers laden
+        AllTransactions = db.Thingies.Where(t => t.UserId == CurrentUserId).Include(t => t.Category).ToList();
+        Categories = db.Categories.Where(c => c.UserId == CurrentUserId).OrderBy(c => c.Name).ToList();
+        // Diagramm aktualisieren
+        UpdateChart();
+    }
+
+    private void UpdateChart()
+    {
+        using var db = new FinancyContext();
+        // Wenn eine Bestimmte Kategorie ausgewählt ist, zeigen wir nur die Daten dieser Kategorie an, sonst die gesamten Einnahmen und Ausgaben
+        if (CategoryFilter == "All")
+        {
+            chartLabels = new string[] { "Einnahmen", "Ausgaben" };
+            chartData = new double[] { Convert.ToDouble(TotalIncome), Convert.ToDouble(TotalExpenses) };
+            options = new ChartOptions
+            {
+                ChartPalette = new string[] { "#3dcb6c", "#ff3f5f" },
+            };
+        }
+        else
+        {
+            chartLabels = db.Thingies
+                .Where(t => t.UserId == CurrentUserId && t.Category.Name == CategoryFilter)
+                .Select(t => t.Description)
+                .ToArray();
+            chartData = db.Thingies
+                .Where(t => t.UserId == CurrentUserId && t.Category.Name == CategoryFilter)
+                .Select(t => (double)t.Amount)
+                .ToArray();
+                options = new ChartOptions();
+        }
+        StateHasChanged();
+    }
+
+    private void AddTransaction()
+    {
+        if (string.IsNullOrWhiteSpace(NewTransactionDesc) || SelectedCategory == null)
+        {
+            Snackbar.Add("Bitte Beschreibung und Kategorie angeben.", Severity.Warning);
+            return;
+        }
+
+        using var db = new FinancyContext();
+
+        var newTransaction = new Transaction
+        {
+            Description = NewTransactionDesc.Trim(),
+            IsIncome = IsIncome,
+            Amount = NewTransactionAmount,
+            CategoryId = SelectedCategory.Id,
+            UserId = CurrentUserId
+        };
+
+        db.Thingies.Add(newTransaction);
+        db.SaveChanges();
+
+        NewTransactionDesc = "";
+        NewTransactionAmount = 0;
+        SelectedCategory = null;
+        IsIncome = false;
+        LoadData();
+        Snackbar.Add("Transaktion hinzugefügt!", Severity.Success);
+    }
+
+    private void DeleteTransaction(Transaction transaction)
+    {
+        using var db = new FinancyContext();
+        var existing = db.Thingies.FirstOrDefault(t => t.Id == transaction.Id && t.UserId == CurrentUserId);
+        if (existing is null)
+        {
+            Snackbar.Add("Trnsaktion nicht gefunden.", Severity.Error);
+            return;
+        }
+
+        db.Thingies.Remove(existing);
+        db.SaveChanges();
+        LoadData();
+        Snackbar.Add("Transaktion gelöscht.", Severity.Info);
+    }
+
+    private void UpdateAmount(Transaction transaction)
+    {
+        using var db = new FinancyContext();
+        var existing = db.Thingies.FirstOrDefault(t => t.Id == transaction.Id && t.UserId == CurrentUserId);
+        if (existing is null) return;
+
+        existing.Amount = transaction.Amount;
+        db.SaveChanges();
+        Snackbar.Add("Menge aktualisiert.", Severity.Normal);
+    }
+
+    private string GetCategoryColor(Category category)
+    {
+        string hex = category.HexColor?.Replace("#", "") ?? "FFFFFF";
+
+        int r = Convert.ToInt32(hex.Substring(0, 2), 16);
+        int g = Convert.ToInt32(hex.Substring(2, 2), 16);
+        int b = Convert.ToInt32(hex.Substring(4, 2), 16);
+
+        double brightness = (r * 299 + g * 587 + b * 114) / 1000;
+
+        string textColor = brightness > 128 ? "black" : "white";
+
+        return $"background-color: #{hex}; color: {textColor};";
+    }
+}

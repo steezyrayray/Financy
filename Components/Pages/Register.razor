@@ -1,0 +1,108 @@
+﻿@page "/register"
+@using Financy.Models
+@using Financy.Components.Layout
+@using Financy.Models
+@using Microsoft.AspNetCore.Mvc
+@using System.Security.Cryptography
+@using System.Text
+@layout LoginLayout
+@rendermode InteractiveServer
+
+<PageTitle>Registrieren</PageTitle>
+<MudStack Spacing="2">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.Center" Spacing="1">
+        <MudText Typo="Typo.h2">Thingy</MudText>
+        <MudIcon Icon="@Icons.Material.Filled.Woman" Size="Size.Large" Color="Color.Secondary" />
+    </MudStack>
+    <MudText Typo="Typo.h4" Align="Align.Center">Registrieren</MudText>
+
+    <MudTextField @bind-Value="Username" Label="Benutzername" Variant="Variant.Outlined" />
+    <MudTextField @bind-Value="Password" Label="Passwort" Variant="Variant.Outlined" InputType="InputType.Password" />
+
+    @if (!Valid)
+    {
+        <MudText Color="Color.Error" Typo="Typo.body2">Kein Benutzer mit diesen Daten gefunden!</MudText>
+    }
+
+    <MudStack Row="true" Justify="Justify.SpaceBetween">
+        <MudStack Row="true" AlignItems="AlignItems.Center">
+            <MudText Typo="Typo.body2">Bereits registriert?</MudText>
+            <MudButton Variant="Variant.Filled" OnClick="@RedirectToLogin">Anmelden</MudButton>
+        </MudStack>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@TryRegister">Registrieren</MudButton>
+    </MudStack>
+</MudStack>
+
+@code {
+    private string Username { get; set; }
+    private string Password { get; set; }
+    private bool Valid { get; set; } = true;
+
+    private void TryRegister()
+    {
+        if (!string.IsNullOrEmpty(Username) && !string.IsNullOrEmpty(Password))
+        {
+            using (var db = new FinancyContext())
+            {
+                User userWithSameUsername = db.Users.Where(b => b.Username == Username).FirstOrDefault();
+                if (userWithSameUsername != null)
+                {
+                    Valid = false;
+                }
+                else
+                {
+                    User user = new User
+                        {
+                        Username = Username,
+                        HashedPassword = HashPassword(Password)
+                        };
+
+                    db.Users.Add(user);
+
+                    // Add standard categories
+                    List<Category> defaultCategories = new List<Category>
+                    {
+                        new Category { Name = "Miete & Nebenkosten", UserId = user.Id, HexColor = "#A1D490" },
+                        new Category { Name = "Lebensmittel", UserId = user.Id, HexColor = "#F26CA7" },
+                        new Category { Name = "Mobilität", UserId = user.Id, HexColor = "#7B8FF3" },
+                        new Category { Name = "Freizeit", UserId = user.Id, HexColor = "#F4D35E" },
+                        new Category { Name = "Gesundheit", UserId = user.Id, HexColor = "#61C9A8" },
+                        new Category { Name = "Kleidung", UserId = user.Id, HexColor = "#D96C06" },
+                        new Category { Name = "Haushalt", UserId = user.Id, HexColor = "#B388EB" },
+                        new Category { Name = "Versicherungen", UserId = user.Id, HexColor = "#FFB5E8" },
+                        new Category { Name = "Bildung", UserId = user.Id, HexColor = "#9E4770" },
+                        new Category { Name = "Lohn", UserId = user.Id, HexColor = "#48C9B0" },
+                        new Category { Name = "Sonstiges", UserId = user.Id, HexColor = "#E94F37" }
+                    };
+
+                    db.Categories.AddRange(defaultCategories);
+
+                    db.SaveChanges();
+                    Snackbar.Add("Erfolgreich registriert!", Severity.Success);
+                    RedirectToLogin();
+                }
+            }
+        }
+        else
+        {
+            Snackbar.Add("Bitte fülle alle Felder aus!", Severity.Error);
+        }
+    }
+
+    private void RedirectToLogin() => NavigationManager.NavigateTo("/login");
+
+
+    private string HashPassword(string password)
+    {
+        using (SHA256 sha256 = SHA256.Create())
+        {
+            byte[] bytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(password));
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                builder.Append(bytes[i].ToString("x2"));
+            }
+            return builder.ToString();
+        }
+    }
+}

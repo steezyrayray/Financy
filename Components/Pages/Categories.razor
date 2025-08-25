@@ -1,0 +1,150 @@
+﻿@page "/categories"
+@using Financy.Models
+@using MudBlazor.Utilities
+
+<PageTitle>Kategorien</PageTitle>
+
+<MudText Typo="Typo.h4" GutterBottom="true">Deine Kategorien</MudText>
+
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <MudTextField @bind-Value="NewCategoryName" Label="Neue Kategorie" Variant="Variant.Outlined" />
+    <MudButton OnClick="AddCategory" Color="Color.Primary" Class="mt-2">Hinzufügen</MudButton>
+</MudPaper>
+
+
+<MudText Typo="Typo.h6" Class="mt-4">Deine Kategorien</MudText>
+@if(AllCategories == null)
+{
+    <MudProgressCircular Indeterminate="true" Color="Color.Primary" Size="Size.Large" Class="mt-4" />
+} else if (AllCategories.Count == 0)
+{
+    <MudText Typo="Typo.body1" Class="mt-2">Keine Kategorien gefunden. Bitte füge eine neue Kategorie hinzu.</MudText>
+} else
+{
+    <MudList T="string">
+        @foreach (var cat in AllCategories)
+        {
+            <MudListItem @key="cat.Id">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Style="width: 100%;">
+                    <MudText Style="width: 50%;">@cat.Name</MudText>
+                    <MudColorPicker Value="@cat.HexColor" Label="Farbe" ShowAlpha="false" ShowModeSwitch="false" ColorPickerMode="ColorPickerMode.HEX" ColorPickerView="ColorPickerView.Grid" ValueChanged="(color => OnColorChanged(cat, color))" />
+                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" OnClick="@(() => DeleteCategory(cat))" />
+                </MudStack>
+            </MudListItem>
+        }
+    </MudList>
+}
+
+
+@code {
+    private List<Category> AllCategories;
+    private string NewCategoryName = string.Empty;
+    private int CurrentUserId;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            string userId = await JS.InvokeAsync<string>("getUserId");
+            if (!int.TryParse(userId, out CurrentUserId))
+            {
+                Snackbar.Add("Benutzer nicht eingeloggt!", Severity.Error);
+                return;
+            }
+            LoadData();
+        }
+    }
+
+
+    private void LoadData()
+    {
+        using var db = new FinancyContext();
+        AllCategories = db.Categories
+            .Where(c => c.UserId == CurrentUserId)
+            .OrderBy(c => c.Name)
+            .ToList();
+
+        StateHasChanged();
+    }
+
+    private void AddCategory()
+    {
+        if (string.IsNullOrWhiteSpace(NewCategoryName))
+        {
+            Snackbar.Add("Name darf nicht leer sein.", Severity.Warning);
+            return;
+        }
+
+        using var db = new FinancyContext();
+        var exists = db.Categories.Any(c => c.Name == NewCategoryName && c.UserId == CurrentUserId);
+        if (exists)
+        {
+            Snackbar.Add("Diese Kategorie existiert bereits.", Severity.Warning);
+            return;
+        }
+
+        var newCategory = new Category
+        {
+            Name = NewCategoryName.Trim(),
+            UserId = CurrentUserId,
+            HexColor = GetRandomHexColor()
+        };
+
+        db.Categories.Add(newCategory);
+        db.SaveChanges();
+
+        NewCategoryName = string.Empty;
+        LoadData();
+        Snackbar.Add("Kategorie hinzugefügt!", Severity.Success);
+    }
+
+    private static string GetRandomHexColor()
+    {
+        var random = new Random();
+        int r = random.Next(0, 256);
+        int g = random.Next(0, 256);
+        int b = random.Next(0, 256);
+        return $"#{r:X2}{g:X2}{b:X2}";
+    }
+
+    private void OnColorChanged(Category category, MudColor newColor)
+    {
+        if (string.IsNullOrWhiteSpace(newColor.Value) || newColor.Value == category.HexColor) return;
+
+        using var db = new FinancyContext();
+        var existing = db.Categories.FirstOrDefault(c => c.Id == category.Id && c.UserId == CurrentUserId);
+
+        if (existing == null || existing.HexColor == newColor.Value) return;
+
+        existing.HexColor = newColor.Value;
+        db.SaveChanges();
+
+        category.HexColor = newColor.Value;
+        Snackbar.Add($"Farbe für '{existing.Name}' gespeichert.", Severity.Success);
+    }
+
+    private void DeleteCategory(Category category)
+    {
+        using var db = new FinancyContext();
+
+        var existingCategory = db.Categories
+            .FirstOrDefault(c => c.Id == category.Id && c.UserId == CurrentUserId);
+
+        if (existingCategory == null)
+        {
+            Snackbar.Add("Kategorie konnte nicht gefunden werden.", Severity.Error);
+            return;
+        }
+
+        var transactions = db.Thingies
+            .Where(t => t.CategoryId == existingCategory.Id && t.UserId == CurrentUserId)
+            .ToList();
+
+        foreach (var transaction in transactions) transaction.CategoryId = 36;
+
+        db.Categories.Remove(existingCategory);
+        db.SaveChanges();
+        LoadData();
+        Snackbar.Add($"Kategorie '{existingCategory.Name}' gelöscht.", Severity.Info);
+    }
+}
